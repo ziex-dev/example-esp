@@ -1,0 +1,26 @@
+pub fn Page(page: zx.Page) zx.Component {
+    if (board.Net.mode == .setup) return Setup(page);
+    board.visit();
+    return (
+        <main @allocator={page.arena}>
+            <header>
+                <div class="title">
+                    <h1><a href="https://www.espressif.com/en/products/socs/esp32-c3">Ziex on ESP32-C3</a></h1>
+                    <nav>
+                        <a href="https://ziex.dev">Ziex</a>
+                        <a href="https://github.com/ZigEmbeddedGroup/microzig">MicroZig</a>
+                        <a href="https://savannah.nongnu.org/projects/lwip/">lwIP</a>
+                    </nav>
+                </div>
+                <p>The page is being served from ESP with Ziex as the web framework.</p>
+            </header>
+            <Live @client initial={board.Stats.read()} />
+        </main>
+    );
+}
+
+pub const Live = @import("live.zx").Live;
+const Setup = @import("setup.zx").Setup;
+
+const board = @import("board");
+const zx = @import("zx");

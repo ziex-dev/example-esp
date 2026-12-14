@@ -1,0 +1,21 @@
+pub fn Layout(children: zx.Component) zx.Component {
+    return (
+        <html lang="en">
+            <head>
+                <meta charset="UTF-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <title>Ziex on ESP32-C3</title>
+                <link rel="stylesheet" href={style} />
+            </head>
+            <body>{children}</body>
+        </html>
+    );
+}
+
+const style = blk: {
+    @setEvalBranchQuota(100_000);
+    break :blk std.fmt.comptimePrint("/assets/style.css?v={x}", .{std.hash.Fnv1a_32.hash(@embedFile("../assets/style.css"))});
+};
+
+const std = @import("std");
+const zx = @import("zx");

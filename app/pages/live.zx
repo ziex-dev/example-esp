@@ -1,0 +1,124 @@
+pub fn Live(allocator: zx.Allocator, io: std.Io, hooks: *zx.Hooks, props: struct { initial: Stats }) zx.Component {
+    const stats = hooks.state(Stats, props.initial);
+    const history = hooks.state(History, .{});
+    const online = hooks.state(bool, false);
+    state = .{ .stats = stats, .history = history, .online = online };
+    connect(io);
+
+    const s = stats.get();
+    return (
+        <section @{allocator} class={if (online.get()) "live on" else "live"}>
+            <dl>
+                <dt>Uptime</dt>
+                <dd>{duration(allocator, s.uptime_s)}</dd>
+                <dt>Signal</dt>
+                <dd>{s.rssi} dBm</dd>
+                <dt>Viewers</dt>
+                <dd>{s.viewers}</dd>
+                <dt>Boots</dt>
+                <dd>{s.boots}</dd>
+                <dt>Visits</dt>
+                <dd>{s.visits}</dd>
+            </dl>
+            <Meter label="CPU" used={s.cpu} total={100} detail={allocator.print("{d}%", .{s.cpu}) catch ""} />
+            <Meter label="RAM" used={s.ram_used} total={s.ram_total} peak={s.ram_peak} detail={allocator.print("{d} / {d} KiB · peak {d}", .{ s.ram_used / 1024, s.ram_total / 1024, s.ram_peak / 1024 }) catch ""} />
+            <Meter label="Flash" used={s.flash_used} total={s.flash_total} detail={allocator.print("{d} / {d} KiB", .{ s.flash_used / 1024, s.flash_total / 1024 }) catch ""} />
+            <Meter label="Files" used={s.files_used} total={s.files_total} detail={allocator.print("{d} / {d} KiB", .{ s.files_used / 1024, s.files_total / 1024 }) catch ""} />
+            <svg viewBox="0 0 600 64" preserveAspectRatio="none" aria-label="RAM used, last minute">
+                <polyline points={sparkline(allocator, history.get())} />
+            </svg>
+        </section>
+    );
+}
+
+pub fn Meter(allocator: zx.Allocator, props: struct { label: []const u8, used: u32, total: u32, peak: u32 = 0, detail: []const u8 }) zx.Component {
+    const total = @max(props.total, 1);
+    return (
+        <div @{allocator} class="meter">
+            <span>{props.label}</span>
+            <output>{props.detail}</output>
+            <div>
+                <i style={allocator.print("width:{d}%", .{@as(u64, props.used) * 100 / total}) catch ""}></i>
+                {if (props.peak > 0) (<b style={allocator.print("left:{d}%", .{@as(u64, props.peak) * 100 / total}) catch ""}></b>)}
+            </div>
+        </div>
+    );
+}
+
+const History = struct {
+    samples: [60]u32 = @splat(0),
+    len: u8 = 0,
+
+    fn push(h: History, value: u32) History {
+        var next = h;
+        if (next.len == next.samples.len) {
+            @memmove(next.samples[0 .. next.len - 1], next.samples[1..]);
+            next.len -= 1;
+        }
+        next.samples[next.len] = value;
+        next.len += 1;
+        return next;
+    }
+};
+
+var state: ?struct {
+    stats: *zx.State(Stats),
+    history: *zx.State(History),
+    online: *zx.State(bool),
+} = null;
+var ws: ?zx.websocket.Client = null;
+var reconnector: ?std.Io.Future(void) = null;
+
+fn connect(io: std.Io) void {
+    if (zx.platform.role != .client or ws != null) return;
+    ws = .{ .io = io, .allocator = zx.allocator };
+    ws.?.onopen = &onOpen;
+    ws.?.onmessage = &onMessage;
+    ws.?.onclose = &onClose;
+    ws.?.connect(.{ .url = "/ws" }) catch {};
+    if (reconnector == null) reconnector = io.concurrent(reconnect, .{io}) catch null;
+}
+
+fn reconnect(io: std.Io) void {
+    while (true) {
+        io.sleep(.fromSeconds(1), .awake) catch return;
+        if (ws == null) connect(io);
+    }
+}
+
+fn onOpen(_: *zx.websocket.Client) void {
+    if (state) |s| s.online.set(true);
+}
+
+fn onMessage(_: *zx.websocket.Client, event: zx.websocket.MessageEvent) void {
+    const live = state orelse return;
+    const s = zx.util.zxon.parse(Stats, zx.allocator, event.text() orelse return, .{}) catch return;
+    live.stats.set(s);
+    live.history.set(live.history.get().push(s.ram_used));
+}
+
+fn onClose(_: *zx.websocket.Client, _: zx.websocket.CloseEvent) void {
+    if (state) |s| s.online.set(false);
+    ws = null;
+}
+
+fn duration(allocator: zx.Allocator, s: u32) []const u8 {
+    if (s < 3600) return allocator.print("{d}m {d:0>2}s", .{ s / 60, s % 60 }) catch "";
+    return allocator.print("{d}h {d:0>2}m", .{ s / 3600, s / 60 % 60 }) catch "";
+}
+
+fn sparkline(allocator: zx.Allocator, h: History) []const u8 {
+    if (h.len < 2) return "";
+    const samples = h.samples[0..h.len];
+    const lo = std.mem.min(u32, samples) -| 1024;
+    const span = std.mem.max(u32, samples) + 1024 - lo;
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    for (samples, 0..) |v, i| {
+        out.writer.print("{d},{d} ", .{ i * 600 / (h.samples.len - 1), 62 - @as(u64, v - lo) * 60 / span }) catch return "";
+    }
+    return out.written();
+}
+
+const Stats = @import("board").Stats;
+const zx = @import("zx");
+const std = @import("std");

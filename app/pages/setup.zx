@@ -1,0 +1,67 @@
+pub fn Setup(page: zx.Page) zx.Component {
+    const a = Net.attempt();
+    if (a.state == .joined) return (
+        <main @allocator={page.arena}>
+            <header>
+                <h1>Joined {a.ssid()}</h1>
+                <p>The board restarts in a few seconds and stays on {a.ssid()}. Reconnect this device to {a.ssid()}, then open:</p>
+            </header>
+            <p class="meta"><a href={"http://" ++ board.hostname ++ ".local/"}>{board.hostname}.local</a><span>{a.ip()}</span></p>
+        </main>
+    );
+    if (a.state == .trying) return (
+        <main @allocator={page.arena}>
+            <meta http-equiv="refresh" content="2" />
+            <header>
+                <h1>Trying {a.ssid()}</h1>
+                <p>This takes up to 20 seconds. This device may drop off the setup network for a moment while the board switches channels; the page reloads by itself.</p>
+            </header>
+        </main>
+    );
+    return (
+        <main @allocator={page.arena}>
+            <header>
+                <h1>Set up Wi-Fi</h1>
+                <p>Choose a network for the board to join. It checks the password first, then serves this site at {board.hostname}.local.</p>
+            </header>
+            {if (a.err) |err| (<p class="error">Couldn’t join {a.ssid()}: {reason(err)}.</p>)}
+            {if (Net.retrying()) |ssid| (<p class="note">The board also retries {ssid} every minute while no device is on this setup network.</p>)}
+            <form action={join} class="setup">
+                {for (esp.net.wifi.networks) |*n| (
+                    <label class="network">
+                        <input type="radio" name="ssid" value={n.ssid()} />
+                        <span>{n.ssid()}</span>
+                        <small>{if (n.auth == .none) "open" else "secured"} · ch {n.channel} · {n.rssi} dBm</small>
+                    </label>
+                )}
+                <label class="network">
+                    <input type="radio" name="ssid" value="" />
+                    <input name="other" maxlength="32" placeholder="Other network" />
+                </label>
+                <input type="password" name="password" maxlength="64" placeholder="Password" />
+                <button>Join</button>
+            </form>
+        </main>
+    );
+}
+
+pub fn join(data: struct { ssid: []const u8 = "", other: []const u8 = "", password: []const u8 = "" }) void {
+    const ssid = if (data.ssid.len > 0) data.ssid else data.other;
+    Net.join(ssid, data.password) catch |err| std.log.err("joining failed: {t}", .{err});
+}
+
+fn reason(err: Net.JoinError) []const u8 {
+    return switch (err) {
+        error.WrongPassword => "wrong password",
+        error.NotFound => "network not found",
+        error.Timeout => "no answer, try again",
+        error.SaveFailed => "couldn’t save it",
+        else => @errorName(err),
+    };
+}
+
+const Net = board.Net;
+const board = @import("board");
+const esp = @import("esp");
+const zx = @import("zx");
+const std = @import("std");
