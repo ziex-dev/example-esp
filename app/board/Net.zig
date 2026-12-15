@@ -47,8 +47,8 @@ pub const Attempt = struct {
 };
 
 const saved_key = "wifi";
-const connect_timeout_ms = 30_000;
-const join_timeout_ms = 20_000;
+const connect_timeout: std.Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } };
+const join_timeout: std.Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(20), .clock = .awake } };
 const retry_interval: std.Io.Duration = .fromSeconds(60);
 
 var mutex: std.Io.Mutex = .init;
@@ -59,16 +59,16 @@ var retry: ?Net = null;
 pub fn connect(hostname: []const u8, setup_ssid: []const u8) !void {
     if (esp.qemu) {
         const ethernet = net.ethernet.interface();
-        try ethernet.waitForAddress(connect_timeout_ms);
+        try ethernet.waitForAddress(esp.io, connect_timeout);
         try net.mdns.start(ethernet, hostname);
         std.log.info("on Ethernet as http://{s}/", .{ethernet.address()});
         return;
     }
     const saved = load();
     if (saved) |*n| {
-        if (wifi.connect(n.ssid(), n.password(), connect_timeout_ms)) {
+        if (wifi.connect(esp.io, n.ssid(), n.password(), connect_timeout)) {
             try net.mdns.start(wifi.station(), hostname);
-            _ = try esp.Thread.spawn(.{}, wifi.stayConnected, .{});
+            _ = try esp.Thread.spawn(.{}, wifi.stayConnected, .{esp.io});
             std.log.info("on `{s}` as http://{s}.local/ and http://{s}/", .{ n.ssid(), hostname, wifi.station().address() });
             return;
         } else |err| std.log.warn("couldn't join `{s}`: {t}", .{ n.ssid(), err });
@@ -146,14 +146,14 @@ fn run() void {
 
 fn rejoin(n: *const Net) void {
     if (wifi.clients.load(.monotonic) > 0) return;
-    wifi.connect(n.ssid(), n.password(), join_timeout_ms) catch return;
+    wifi.connect(esp.io, n.ssid(), n.password(), join_timeout) catch return;
     std.log.info("`{s}` is back, restarting to join it", .{n.ssid()});
     esp.restart();
 }
 
 fn switchTo(n: *const Net) void {
     var result: Attempt = .init(.joined, n.ssid());
-    if (wifi.connect(n.ssid(), n.password(), join_timeout_ms)) {
+    if (wifi.connect(esp.io, n.ssid(), n.password(), join_timeout)) {
         const ip = wifi.station().address();
         result.ip_len = @intCast(@min(ip.len, result.ip_buf.len));
         @memcpy(result.ip_buf[0..result.ip_len], ip[0..result.ip_len]);

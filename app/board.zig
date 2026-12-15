@@ -6,7 +6,7 @@ pub const Net = @import("board/Net.zig");
 
 const on_board = !@import("builtin").cpu.arch.isWasm();
 
-pub const hostname = "esp.ziex";
+pub const hostname = "esp32.ziex";
 pub const allocator = if (on_board) esp.allocator else zx.allocator;
 pub const io: std.Io = if (on_board) esp.io else .failing;
 
@@ -29,6 +29,10 @@ var visits: std.atomic.Value(u32) = .init(0);
 var saved_visits: u32 = 0;
 var saved_at: std.atomic.Value(u32) = .init(0);
 var publisher: ?std.Io.Future(void) = null;
+var cpu_percent: std.atomic.Value(u8) = .init(0);
+/// Tenths of a °C.
+var chip_temp_tenths: std.atomic.Value(i16) = .init(no_reading);
+const no_reading = std.math.minInt(i16);
 
 pub fn start() !void {
     if (!on_board) return;
@@ -38,7 +42,7 @@ pub fn start() !void {
     };
     saved_visits = loadCount("visits") catch 0;
     visits.store(saved_visits, .monotonic);
-    try Net.connect(hostname, "Ziex Setup");
+    try Net.connect(hostname, "Ziex Setup - ESP32");
     publisher = try io.concurrent(publish, .{});
 }
 
@@ -60,18 +64,20 @@ pub const Stats = struct {
     flash_total: u32 = 1,
     files_used: u32 = 0,
     files_total: u32 = 1,
+    /// Tenths of a °C; null in QEMU, which lacks the sensor.
+    chip_temp_tenths: ?i16 = null,
     boots: u32 = 0,
     visits: u32 = 0,
 
     pub const Buffer = [384]u8;
 
     pub fn read() Stats {
-        const ram = esp.stats.ram();
-        const flash = esp.stats.flash();
-        const files = esp.stats.storage();
+        const ram = esp.usage.ram();
+        const flash = esp.usage.flash();
+        const files = esp.usage.storage();
         return .{
             .uptime_s = uptime(),
-            .cpu = esp.stats.cpu(),
+            .cpu = cpu_percent.load(.monotonic),
             .rssi = esp.net.wifi.rssi(),
             .viewers = viewers.load(.monotonic),
             .ram_used = ram.used,
@@ -81,6 +87,10 @@ pub const Stats = struct {
             .flash_total = flash.total,
             .files_used = files.used,
             .files_total = @max(files.total, 1),
+            .chip_temp_tenths = switch (chip_temp_tenths.load(.monotonic)) {
+                no_reading => null,
+                else => |t| t,
+            },
             .boots = boots,
             .visits = visits.load(.monotonic),
         };
@@ -94,8 +104,16 @@ pub const Stats = struct {
 };
 
 fn publish() void {
+    var cpu: esp.usage.Cpu = .init(io);
+    const chip_temperature: ?esp.sensor.ChipTemperature = if (esp.qemu) null else esp.sensor.ChipTemperature.init(io) catch return;
+    defer if (chip_temperature) |t| t.deinit();
     while (true) {
         io.sleep(.fromSeconds(1), .awake) catch return;
+        if (cpu.percent(io)) |percent| cpu_percent.store(percent, .monotonic);
+        if (chip_temperature) |t| {
+            const reading = t.read(io) catch return;
+            chip_temp_tenths.store(@intFromFloat(@round(reading.celsius * 10)), .monotonic);
+        }
         saveVisits();
         if (viewers.load(.monotonic) == 0) continue;
         var buf: Stats.Buffer = undefined;

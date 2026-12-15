@@ -13,6 +13,8 @@ pub fn Live(allocator: zx.Allocator, io: std.Io, hooks: *zx.Hooks, props: struct
                 <dd>{duration(allocator, s.uptime_s)}</dd>
                 <dt>Signal</dt>
                 <dd>{s.rssi} dBm</dd>
+                <dt>Chip</dt>
+                <dd>{celsius(allocator, s.chip_temp_tenths)}</dd>
                 <dt>Viewers</dt>
                 <dd>{s.viewers}</dd>
                 <dt>Boots</dt>
@@ -105,6 +107,12 @@ fn onClose(_: *zx.websocket.Client, _: zx.websocket.CloseEvent) void {
 fn duration(allocator: zx.Allocator, s: u32) []const u8 {
     if (s < 3600) return allocator.print("{d}m {d:0>2}s", .{ s / 60, s % 60 }) catch "";
     return allocator.print("{d}h {d:0>2}m", .{ s / 3600, s / 60 % 60 }) catch "";
+}
+
+fn celsius(allocator: zx.Allocator, tenths: ?i16) []const u8 {
+    const t = tenths orelse return "—";
+    const sign = if (t < 0) "-" else "";
+    return allocator.print("{s}{d}.{d} °C", .{ sign, @abs(t) / 10, @abs(t) % 10 }) catch "";
 }
 
 fn sparkline(allocator: zx.Allocator, h: History) []const u8 {

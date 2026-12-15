@@ -9,8 +9,8 @@
             .hash = "ziex-0.2.0-dev-Z3YcvZxnTQHT_uCS9Odw5V-AJwkD6Sulu-G9WyoD-jQT",
         },
         .esp = .{
-            .url = "git+https://github.com/ziex-dev/esp#7d85462c591e5d39291a43e06f3f396cf793692e",
-            .hash = "esp-0.0.0-zYcNKjerAQDIq3SsVLzMEfsb4bU6vFEod570yVJlOTdE",
+            .url = "git+https://github.com/ziex-dev/esp#40819e26e53330f682e60984a83e4b1a6ddb4817",
+            .hash = "esp-0.0.0-zYcNKsIGAgCB8cS5AdgMcqXytyu_JOs1P6HPY2XccPuR",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "app", "README.md" },
